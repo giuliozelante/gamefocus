@@ -15,7 +15,10 @@ function renderStatus(status) {
   }
   els.focusToggle.checked = status.focus;
   els.boostToggle.checked = status.boost;
-  if (status.profilePath) {
+  els.startBtn.disabled = !status.canStart;
+  els.endBtn.disabled = !status.canEnd;
+  const values = [...els.profileSelect.options].map((opt) => opt.value);
+  if (values.includes(status.profilePath)) {
     els.profileSelect.value = status.profilePath;
   }
 }

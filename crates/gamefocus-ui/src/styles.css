@@ -90,6 +90,18 @@ button {
   color: var(--ink);
 }
 
+/* WebKitGTK paints the closed <select> as a light native control. */
+select {
+  background: #f4f7fb;
+  color: #12161c;
+}
+
+button:disabled {
+  opacity: 0.4;
+  cursor: default;
+  filter: none;
+}
+
 select:focus,
 button:focus-visible {
   outline: 2px solid var(--accent);

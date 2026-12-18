@@ -30,6 +30,11 @@ struct AppState {
 /// When false, ExitRequested is cancelled so closing the window does not kill the tray.
 struct AllowExit(AtomicBool);
 
+struct SessionActions {
+    start: MenuItem<tauri::Wry>,
+    end: MenuItem<tauri::Wry>,
+}
+
 #[derive(Debug, Clone)]
 struct UiState {
     /// `None` means resolve user default.toml or the embedded OS profile.
@@ -61,6 +66,8 @@ struct StatusDto {
     profile_path: String,
     focus: bool,
     boost: bool,
+    can_start: bool,
+    can_end: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -120,25 +127,42 @@ fn set_profile(state: State<'_, AppState>, path: String) -> Result<StatusDto, St
 }
 
 #[tauri::command]
-fn start_focus_session(state: State<'_, AppState>) -> Result<StatusDto, String> {
+fn start_focus_session(app: AppHandle, state: State<'_, AppState>) -> Result<StatusDto, String> {
     let ui = {
         let guard = state.inner.lock().map_err(|e| e.to_string())?;
         guard.clone()
     };
     run_start(&ui)?;
+    sync_session_actions(&app);
     let ui = state.inner.lock().map_err(|e| e.to_string())?;
     Ok(status_from_ui(&ui))
 }
 
 #[tauri::command]
-fn end_focus_session(state: State<'_, AppState>) -> Result<StatusDto, String> {
+fn end_focus_session(app: AppHandle, state: State<'_, AppState>) -> Result<StatusDto, String> {
     let snapshot = {
         let ui = state.inner.lock().map_err(|e| e.to_string())?;
         ui.snapshot.clone()
     };
     run_end(&snapshot)?;
+    sync_session_actions(&app);
     let ui = state.inner.lock().map_err(|e| e.to_string())?;
     Ok(status_from_ui(&ui))
+}
+
+fn sync_session_actions(app: &AppHandle) {
+    let Some(actions) = app.try_state::<SessionActions>() else {
+        return;
+    };
+    let active = app.try_state::<AppState>().is_some_and(|state| {
+        state
+            .inner
+            .lock()
+            .map(|ui| ui.snapshot.exists())
+            .unwrap_or(false)
+    });
+    let _ = actions.start.set_enabled(!active);
+    let _ = actions.end.set_enabled(active);
 }
 
 fn status_from_ui(ui: &UiState) -> StatusDto {
@@ -156,6 +180,8 @@ fn status_from_ui(ui: &UiState) -> StatusDto {
                 profile_path: profile_label(ui),
                 focus: ui.focus,
                 boost: ui.boost,
+                can_start: false,
+                can_end: true,
             },
             None => StatusDto {
                 active: true,
@@ -166,6 +192,8 @@ fn status_from_ui(ui: &UiState) -> StatusDto {
                 profile_path: profile_label(ui),
                 focus: ui.focus,
                 boost: ui.boost,
+                can_start: false,
+                can_end: true,
             },
         }
     } else {
@@ -178,6 +206,8 @@ fn status_from_ui(ui: &UiState) -> StatusDto {
             profile_path: profile_label(ui),
             focus: ui.focus,
             boost: ui.boost,
+            can_start: true,
+            can_end: false,
         }
     }
 }
@@ -185,7 +215,7 @@ fn status_from_ui(ui: &UiState) -> StatusDto {
 fn profile_label(ui: &UiState) -> String {
     match &ui.profile {
         Some(p) => p.display().to_string(),
-        None => "default (auto)".into(),
+        None => String::new(),
     }
 }
 
@@ -318,7 +348,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let tray: TrayIcon = TrayIconBuilder::new()
         .icon(icon)
         .menu(&menu)
-        .show_menu_on_left_click(true)
+        .show_menu_on_left_click(false)
         .tooltip("gamefocus")
         .on_menu_event(|app, event| {
             let state = app.state::<AppState>();
@@ -345,6 +375,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                     if let Err(e) = run_start(&ui) {
                         warn!("start failed: {e}");
                     }
+                    sync_session_actions(app);
                 }
                 "end" => {
                     let snapshot = match state.inner.lock() {
@@ -357,6 +388,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                     if let Err(e) = run_end(&snapshot) {
                         warn!("end failed: {e}");
                     }
+                    sync_session_actions(app);
                 }
                 "quit" => {
                     app.state::<AllowExit>().0.store(true, Ordering::SeqCst);
@@ -377,6 +409,11 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         })
         .build(app)?;
     app.manage(tray);
+    app.manage(SessionActions {
+        start: start_item,
+        end: end_item,
+    });
+    sync_session_actions(app);
 
     Ok(())
 }
@@ -448,5 +485,32 @@ mod tests {
         assert!(s.focus);
         assert!(!s.boost);
         assert_eq!(s.suspended, 0);
+        assert_eq!(s.profile_path, "");
+        assert!(s.can_start);
+        assert!(!s.can_end);
+    }
+
+    #[test]
+    fn active_snapshot_enables_only_end() {
+        let path = std::env::temp_dir().join(format!(
+            "gamefocus-ui-active-{}.json",
+            std::process::id()
+        ));
+        fs::write(
+            &path,
+            r#"{"profile_name":"default-linux","focus_applied":true,"boost_applied":false,"suspended":[],"boost_handles":[]}"#,
+        )
+        .expect("write snapshot");
+        let ui = UiState {
+            profile: None,
+            focus: true,
+            boost: true,
+            snapshot: path.clone(),
+        };
+        let s = status_from_ui(&ui);
+        let _ = fs::remove_file(&path);
+        assert!(s.active);
+        assert!(!s.can_start);
+        assert!(s.can_end);
     }
 }

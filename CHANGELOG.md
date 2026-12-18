@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Tray control panel shows the selected profile, enables only Start or End, and opens on left click (context menu stays on right click)
 - Tray icon stayed invisible because `TrayIcon` was dropped right after setup
 - Tray app exited when the control window closed; it now stays in the system tray until Quit
 
